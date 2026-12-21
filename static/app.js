@@ -5,8 +5,11 @@ const num = n => n == null ? '' : Number(n).toLocaleString('ja-JP', {maximumFrac
 const yen = n => n == null ? '—' : (n < 0 ? '−' : '') + '¥' + Math.abs(Math.round(n)).toLocaleString('ja-JP');
 const day = s => s ? s.slice(0, 10).replaceAll('-', '/') : '—';
 const when = s => s ? day(s) + ' ' + s.slice(11, 16) : '';
-let S, admin = sessionStorage.admin || '', F = {}, limit = 100, past = [];
-const TABS = [['home', 'ホーム'], ['check', '在庫チェック'], ['order', '発注リスト'], ['items', '商品'], ['price', '原価・価格'], ['stocktake', '棚卸'], ['settings', '設定']];
+// 保存領域が使えないブラウザでも動くようにする
+const store = (area => ({get: k => { try { return window[area][k] || ''; } catch { return ''; } }, set: (k, v) => { try { window[area][k] = v; } catch { } }}));
+const local = store('localStorage'), session = store('sessionStorage');
+let S, admin = session.get('admin'), F = {}, limit = 100, past = [];
+const TABS = [['home', 'ホーム'], ['check', '在庫チェック'], ['order', '発注リスト'], ['items', '商品'], ['price', '原価・価格'], ['stocktake', '棚卸'], ['config', '設定']];
 
 // ---- 計算(Excel試作版と同じ基準) ----
 const set = k => Number(S.settings[k]);
@@ -37,7 +40,7 @@ async function post(path, data = {}) {
   try { r = await fetch('/api/' + path, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Zaiko': '1', 'X-Admin': admin}, body: JSON.stringify({staff, ...data})}); }
   catch { throw Error('サーバーにつながりません。記録されていないので、もう一度お試しください'); }
   const j = await r.json();
-  if (!r.ok) { if (r.status === 403 && !path.startsWith('admin')) { admin = ''; sessionStorage.admin = ''; } const e = Error(j.error); e.status = r.status; throw e; }
+  if (!r.ok) { if (r.status === 403 && !path.startsWith('admin')) { admin = ''; session.set('admin', ''); } const e = Error(j.error); e.status = r.status; throw e; }
   if (j.rev) {
     if (j.reload || j.prev !== S.rev) await load();
     else {
@@ -53,9 +56,9 @@ async function post(path, data = {}) {
 async function needAdmin() {
   if (admin) return true;
   const d = await ask(S.pin_set ? '院長PINを入力してください' : '院長PINを決めてください',
-    `<p class="sub">${S.pin_set ? '販売価格の確定・設定変更・取り込みは、院長の確認が必要です。' : '販売価格の確定などに使う番号です(数字4〜12桁)。必ず院長が決めてください。'}</p><div class="form"><label class="wide">PIN<input name="pin" type="password" inputmode="numeric" autocomplete="off" required></label></div>`, '確認');
+    `<p class="sub">${S.pin_set ? '販売価格の確定・設定変更・取り込みは、院長の確認が必要です。' : '販売価格の確定などに使う番号です(数字4〜12桁)。必ず院長が決めてください。'}${S.demo ? ' 体験版のPINは 1234 です。' : ''}</p><div class="form"><label class="wide">PIN<input name="pin" type="password" inputmode="numeric" autocomplete="off" required></label></div>`, '確認');
   if (!d) return false;
-  admin = (await post('admin/login', d)).token; sessionStorage.admin = admin; S.pin_set = true; return true;
+  admin = (await post('admin/login', d)).token; session.set('admin', admin); S.pin_set = true; return true;
 }
 function ask(title, body, ok = '保存', extra = '') {
   const g = $('#dlg');
@@ -63,12 +66,14 @@ function ask(title, body, ok = '保存', extra = '') {
   if (g.open) g.close();
   return new Promise(res => {
     let out = null;
-    $('form', g).onsubmit = () => { out = Object.fromEntries(new FormData($('form', g))); $$('input[type=checkbox]', g).forEach(c => out[c.name] = c.checked); };
+    $('form', g).onsubmit = e => { e.preventDefault(); out = Object.fromEntries(new FormData($('form', g))); $$('input[type=checkbox]', g).forEach(c => out[c.name] = c.checked); g.close(); };
     $('[data-close]', g).onclick = () => g.close();
     g.onclose = () => { g.onclose = null; res(out); };
     g.showModal();
   });
 }
+
+const sure = async (msg, ok = 'はい') => !!await ask('確認', `<p>${esc(msg)}</p>`, ok);
 
 // ---- 部品 ----
 const tag = (t, c) => `<span class="tag ${c}">${t}</span>`;
@@ -91,7 +96,7 @@ const V = {
   home() {
     const a = items(), exp = a.filter(nearExpiry).sort((x, y) => x.expiry < y.expiry ? -1 : 1), th = a.filter(thin).sort((x, y) => margin(x) - margin(y)), od = toOrder();
     const w = a.filter(p => p.weekly), dn = w.filter(checked).length;
-    if (!a.length) return `<h2>はじめに</h2><p class="lead">まだ商品がありません。棚卸表のデータをCSVで取り込むか、1件ずつ登録してください。</p><div class="bar"><a class="btn" href="#settings">CSVを取り込む</a><button class="main" data-act="edit">商品を登録する</button></div>`;
+    if (!a.length) return `<h2>はじめに</h2><p class="lead">まだ商品がありません。棚卸表のデータをCSVで取り込むか、1件ずつ登録してください。</p><div class="bar"><a class="btn" href="#config">CSVを取り込む</a><button class="main" data-act="edit">商品を登録する</button></div>`;
     return `<h2>今日やること</h2><div class="kpis"><a href="#items"><span>登録商品数</span><strong>${num(a.length)}</strong></a><a href="#items"><span>在庫金額</span><strong>${yen(a.reduce((s, p) => s + (p.stock || 0) * (p.cost || 0), 0))}</strong></a><a href="#order" class="${od.length ? 'warn' : ''}"><span>発注が必要</span><strong>${od.length}件</strong></a><a href="#items" data-act="go-exp" class="${exp.length ? 'warn' : ''}"><span>期限${set('expiry_days')}日以内・切れ</span><strong>${exp.length}件</strong></a></div>
     <p><a href="#check">今週の在庫チェック</a> ${dn} / ${w.length} 件<progress max="${w.length || 1}" value="${dn}"></progress></p>
     <div class="cols"><section><h3>発注が必要な商品</h3>${table(['商品', '>在庫', '>目安'], od.slice(0, 8).map(p => `<tr>${nm(p)}${td('在庫', num(p.stock))}${td('目安', num(p.reorder))}</tr>`), '発注が必要な商品はありません。')}${od.length > 8 ? `<p><a href="#order">ほか${od.length - 8}件</a></p>` : ''}</section>
@@ -131,19 +136,19 @@ const V = {
   },
   stocktake() {
     const s = S.stocktake;
-    if (!s) return `<div class="top"><h2>棚卸(年1回)</h2><button class="main" data-act="st-start">棚卸を始める</button></div><p class="lead">すべての商品の一覧に、数えた実数を入れるだけです。差異と金額は自動で計算されます。数日に分けて、複数の端末で同時に進められます。</p><h3>これまでの棚卸</h3>${table(['期間', '>数えた商品', '>在庫金額', '>差異金額', ''], past.map(x => `<tr><td class="name">${day(x.started_at)} 〜 ${day(x.closed_at)}</td>${td('商品', num(x.n))}${td('在庫金額', yen(x.value))}${td('差異', yen(x.diff))}<td><a class="btn" href="/api/export/stocktake?id=${x.id}">CSV</a></td></tr>`), 'まだ棚卸の記録はありません。')}`;
+    if (!s) return `<div class="top"><h2>棚卸(年1回)</h2><button class="main" data-act="st-start">棚卸を始める</button></div><p class="lead">すべての商品の一覧に、数えた実数を入れるだけです。差異と金額は自動で計算されます。数日に分けて、複数の端末で同時に進められます。</p><h3>これまでの棚卸</h3>${table(['期間', '>数えた商品', '>在庫金額', '>差異金額', ''], past.map(x => `<tr><td class="name">${day(x.started_at)} 〜 ${day(x.closed_at)}</td>${td('商品', num(x.n))}${td('在庫金額', yen(x.value))}${td('差異', yen(x.diff))}<td>${S.demo ? '' : `<a class="btn" href="/api/export/stocktake?id=${x.id}">CSV</a>`}</td></tr>`), 'まだ棚卸の記録はありません。')}`;
     const L = new Map(s.lines.map(l => [l.product_id, l])), all = items(), n = all.filter(p => L.has(p.id)).length;
     const df = s.lines.reduce((t, l) => t + (l.theory == null ? 0 : (l.actual - l.theory) * (l.cost || 0)), 0);
     const a = all.filter(p => hit(p) && (!F.loc || p.location === F.loc) && (!F.sf || (F.sf === '差異あり' ? L.has(p.id) && L.get(p.id).theory != null && L.get(p.id).actual !== L.get(p.id).theory : !L.has(p.id) || F.keep?.has(p.id)))).sort((x, y) => x.location.localeCompare(y.location, 'ja') || x.id - y.id);
-    return `<div class="top"><h2>棚卸(${day(s.started_at)}〜)</h2><div><a class="btn" href="/api/export/stocktake?id=${s.id}">途中経過CSV</a> <button class="main" data-act="st-close">棚卸を終了する</button></div></div><p><strong>${n} / ${all.length} 件</strong> 差異金額の合計 <strong>${yen(df)}</strong></p><progress max="${all.length || 1}" value="${n}"></progress>
+    return `<div class="top"><h2>棚卸(${day(s.started_at)}〜)</h2><div>${S.demo ? '' : `<a class="btn" href="/api/export/stocktake?id=${s.id}">途中経過CSV</a>`} <button class="main" data-act="st-close">棚卸を終了する</button></div></div><p><strong>${n} / ${all.length} 件</strong> 差異金額の合計 <strong>${yen(df)}</strong></p><progress max="${all.length || 1}" value="${n}"></progress>
     <div class="bar">${sel('loc', 'location', '置き場所')}${search}<select data-f="sf" aria-label="表示">${opts(['未入力だけ', '差異あり'], F.sf, 'すべて表示')}</select></div>
     ${table(['商品', '置き場所', '>理論在庫', '実際の在庫', '>差異', '>差異金額'], a.slice(0, limit).map(p => { const l = L.get(p.id), d = l && l.theory != null ? l.actual - l.theory : null; return `<tr class="${l ? 'done' : ''}">${nm(p, p.spec)}<td>${esc(p.location)}</td>${td('理論', num(l ? l.theory : p.stock) || '—')}<td><input class="num enter" type="number" min="0" step="any" inputmode="decimal" data-count="${p.id}" value="${l ? l.actual : ''}" aria-label="${esc(p.name)}の実際の在庫数"> ${esc(p.unit)}</td>${td('差異', d == null ? '' : d ? tag((d > 0 ? '+' : '') + num(d), 'red') : '0')}${td('差異金額', d == null ? '' : p.cost == null && l.cost == null ? '原価なし' : yen(d * (l.cost || 0)))}</tr>`; }), '条件に合う商品がありません。')}${more(a.length)}`;
   },
-  settings() {
+  config() {
     const c = (k, t, note) => `<section><h3>${t}</h3><form class="bar" data-choice="${k}"><input name="name" placeholder="名前" required aria-label="${t}の名前">${note ? '<input name="note" placeholder="発注方法・FAX番号など" aria-label="発注方法">' : ''}<button>追加</button></form><div class="bar">${choices(k).map(x => `<span class="tag blue">${esc(x.name)}${x.note ? '(' + esc(x.note) + ')' : ''} <a href="#" data-act="del" data-kind="${k}" data-name="${esc(x.name)}" aria-label="${esc(x.name)}を外す">外す</a></span>`).join('') || '<span class="sub">まだありません</span>'}</div></section>`;
     const f = [['clinic', '病院名', 'text'], ['thin_margin', '「利益が薄い」とする粗利率(%未満)'], ['target_margin', '価格の目安に使う粗利率(%)'], ['expiry_days', '期限を知らせる日数(日以内)'], ['cost_stale_days', '原価が古いとみなす日数'], ['delivery_days', '納品の目安(日)']];
     return `<h2>設定</h2><div class="cols">${c('staff', 'スタッフ(記入者)')}${c('supplier', '仕入先', 1)}${c('location', '置き場所')}${c('category', '分類')}</div>
-    <h3>CSVの取り込み・書き出し</h3><p class="lead">Excelの「商品マスタ」「在庫管理」シートを、それぞれCSVで保存すると取り込めます。商品マスタ、在庫管理の順に入れてください。</p><div class="bar"><input type="file" id="csv" accept=".csv" aria-label="CSVファイル"><button data-act="import">内容を確認して取り込む</button><a class="btn" href="/api/export/products">商品リストを書き出す</a></div>
+    ${S.demo ? '' : `<h3>CSVの取り込み・書き出し</h3><p class="lead">Excelの「商品マスタ」「在庫管理」シートを、それぞれCSVで保存すると取り込めます。商品マスタ、在庫管理の順に入れてください。</p><div class="bar"><input type="file" id="csv" accept=".csv" aria-label="CSVファイル"><button data-act="import">内容を確認して取り込む</button><a class="btn" href="/api/export/products">商品リストを書き出す</a></div>`}
     <h3>基準と病院名</h3><form id="conf"><div class="form">${f.map(([k, t, ty]) => `<label>${t}<input name="${k}" type="${ty || 'number'}" min="0" value="${esc(S.settings[k])}" required></label>`).join('')}</div><button class="main">設定を保存</button></form>`;
   }
 };
@@ -151,7 +156,7 @@ const page = () => V[location.hash.slice(1)] ? location.hash.slice(1) : 'home';
 function nav() { const n = toOrder().length; $('#nav').innerHTML = TABS.map(([k, t]) => `<a href="#${k}" class="${k === page() ? 'on' : ''}">${t}${k === 'order' && n ? `<b>${n}</b>` : ''}</a>`).join(''); }
 function shell() {
   $('#clinic').textContent = S.settings.clinic + ' 在庫・価格管理'; document.title = $('#clinic').textContent;
-  const cur = localStorage.staff || '', names = choices('staff').map(c => c.name);
+  const cur = local.get('staff') || $('#staff').value || (S.demo ? 'スタッフA' : ''), names = choices('staff').map(c => c.name);
   $('#staff').innerHTML = opts(names, cur, '選んでください') + '<option value="+">+ 追加する</option>'; nav();
 }
 function render() {
@@ -177,7 +182,9 @@ async function edit(id) {
   if (id && p.price != null && 'price' in fields && !await needAdmin()) return;
   await post('product/save', {id: id && +id, fields}); toast('保存しました');
 }
-function printPage(html) { $('.print')?.remove(); const e = document.createElement('div'); e.className = 'print'; e.innerHTML = html; document.body.append(e); window.print(); }
+function printPage(html) {
+  if (S.demo) { ask('印刷の見本', `<div class="sheet">${html}</div>`, ''); return; }
+  $('.print')?.remove(); const e = document.createElement('div'); e.className = 'print'; e.innerHTML = html; document.body.append(e); window.print(); }
 
 const A = {
   async edit(e) { await edit(e.dataset.id); },
@@ -191,7 +198,7 @@ const A = {
     const s = e.closest('[data-sup]').dataset.sup, it = A.picked(e); if (!it.length) throw Error('印刷する商品を選んでください');
     printPage(`<h2>発注書</h2><p>${esc(s)} 御中<br>${esc(choices('supplier').find(c => c.name === s)?.note)}</p><p>発注日 ${day(S.today)}<br>${esc(S.settings.clinic)} 担当 ${esc($('#staff').value)}</p><table><thead><tr><th>商品名</th><th>容量・規格</th><th class="r">数量</th></tr></thead><tbody>${it.map(x => { const p = byId(x.id); return `<tr><td>${esc(p.name)}</td><td>${esc(p.spec)}</td><td class="r">${esc(x.qty)} ${esc(p.unit)}</td></tr>`; }).join('')}</tbody></table>`); return false;
   },
-  async cancel(e) { if (confirm('この商品の発注を取り消しますか?')) await post('order/cancel', {id: +e.dataset.id}); },
+  async cancel(e) { if (await sure('この商品の発注を取り消しますか?')) await post('order/cancel', {id: +e.dataset.id}); },
   async receive(e) {
     const o = S.orders.find(x => x.id === +e.dataset.id), p = byId(o.product_id);
     const d = await ask(p.name + ' の納品', `<div class="form"><label>届いた数<input name="qty" type="number" min="0" step="any" value="${o.qty}" required></label><label>納品書の原価(1${esc(p.unit || '個')}あたり)<input name="cost" type="number" min="0" step="any" placeholder="${p.cost ?? ''}"></label><label>使用期限<input name="expiry" type="date"></label><label>ロット<input name="lot"></label><label class="wide"><input type="checkbox" name="wait_rest"> 届いた数が足りないとき、残りを納品待ちのままにする</label></div><p class="sub">原価は、変わったときだけ入れてください。${p.stock == null ? '在庫数が未入力の商品です。納品後に在庫チェックで実数を入れてください。' : ''}</p>`, '在庫に入れる');
@@ -207,19 +214,19 @@ const A = {
   },
   async confirm(e) {
     const p = byId(e.dataset.id), n = p.price_draft; if (!await needAdmin()) return;
-    if (!confirm(`${p.name} の販売価格を ${yen(p.price)} から ${yen(n)} に変更します。よろしいですか?`)) return;
+    if (!await sure(`${p.name} の販売価格を ${yen(p.price)} から ${yen(n)} に変更します。よろしいですか?`)) return;
     await post('price/confirm', {id: p.id, price: n}); toast('販売価格を確定しました');
   },
   pricelist() {
     const g = {}; items().filter(p => p.price != null && (!F.cat || p.category === F.cat)).forEach(p => (g[p.category || '未分類'] ||= []).push(p));
     printPage(`<h2>販売価格表</h2><p>${esc(S.settings.clinic)} ${day(S.today)}現在</p>` + Object.entries(g).map(([c, ps]) => `<h3>${esc(c)}</h3><table><thead><tr><th>商品名</th><th>容量・規格</th><th class="r">販売価格</th></tr></thead><tbody>${ps.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.spec)}</td><td class="r">${yen(p.price)}</td></tr>`).join('')}</tbody></table>`).join('')); return false;
   },
-  async 'st-start'() { if (confirm('棚卸を始めますか?')) await post('stocktake/start'); },
+  async 'st-start'() { if (await sure('棚卸を始めますか?')) await post('stocktake/start'); },
   async 'st-close'() {
     const r = items().length - S.stocktake.lines.filter(l => byId(l.product_id)?.active).length;
-    if (confirm((r ? `まだ ${r} 件が未入力です。` : '') + '棚卸を終了しますか?終了後は修正できません。')) { await post('stocktake/close'); past = await get('/api/stocktakes'); }
+    if (await sure((r ? `まだ ${r} 件が未入力です。` : '') + '棚卸を終了しますか?終了後は修正できません。')) { await post('stocktake/close'); past = await get('/api/stocktakes'); }
   },
-  async del(e) { if (confirm(`「${e.dataset.name}」を選択肢から外しますか?登録済みの商品の表示は変わりません。`)) await post('choice/delete', {kind: e.dataset.kind, name: e.dataset.name}); },
+  async del(e) { if (await sure(`「${e.dataset.name}」を選択肢から外しますか?登録済みの商品の表示は変わりません。`)) await post('choice/delete', {kind: e.dataset.kind, name: e.dataset.name}); },
   async import() {
     const f = $('#csv').files[0]; if (!f) throw Error('CSVファイルを選んでください');
     const b = await f.arrayBuffer(); let csv;
@@ -241,7 +248,7 @@ async function run(fn, draw = true) {
 }
 document.addEventListener('click', e => { const t = e.target.closest('[data-act]'); if (!t) return; if (t.tagName === 'A') e.preventDefault(); run(() => A[t.dataset.act](t)); });
 document.addEventListener('submit', e => {
-  const t = e.target; if (t.method === 'dialog') return; e.preventDefault(); const d = Object.fromEntries(new FormData(t));
+  const t = e.target; if (t.closest('dialog')) return; e.preventDefault(); const d = Object.fromEntries(new FormData(t));
   if (t.dataset.check) run(async () => {
     const next = t.nextElementSibling?.dataset?.check; keep(t.dataset.check);
     await post('stock/check', {id: +t.dataset.check, ...d}); toast('記録しました'); render(); $(`[data-check="${next}"] [name=stock]`)?.focus(); return false;
@@ -249,7 +256,7 @@ document.addEventListener('submit', e => {
   else if (t.dataset.choice) run(async () => { const first = t.dataset.choice === 'staff' && !$('#staff').value; if (first) return addStaff(d.name); await post('choice/save', {kind: t.dataset.choice, ...d}); });
   else if (t.id === 'conf') run(async () => { if (!await needAdmin()) return false; await post('settings/save', {settings: d}); toast('設定を保存しました'); });
 });
-async function addStaff(name) { await post('choice/save', {staff: name, kind: 'staff', name}); localStorage.staff = name; shell(); }
+async function addStaff(name) { await post('choice/save', {staff: name, kind: 'staff', name}); local.set('staff', name); shell(); }
 // 数の入力欄。書きかけの隣の欄を消さないよう、棚卸は該当行だけ描き直す。
 const queue = []; let sending = false;
 async function drain() {
@@ -276,7 +283,7 @@ async function drain() {
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'staff') {
-    if (t.value !== '+') { localStorage.staff = t.value; return; }
+    if (t.value !== '+') { local.set('staff', t.value); return; }
     t.value = ''; run(async () => { const d = await ask('スタッフを追加', '<div class="form"><label class="wide">名前<input name="name" required></label></div>', '追加'); if (d) await addStaff(d.name); });
   } else if (t.dataset.count || t.dataset.draft) { queue.push(t); drain(); }
   else if (t.dataset.f && t.dataset.f !== 'q') { F[t.dataset.f] = t.type === 'checkbox' ? t.checked : t.value; F.keep = null; limit = 100; render(); }
@@ -291,7 +298,7 @@ setInterval(async () => {
   try {
     if (document.hidden || busy || sending || $('#dlg').open) return;
     const r = await get('/api/rev'); if (r.rev === S.rev && r.today === S.today) return;
-    const typing = () => /INPUT|SELECT/.test(document.activeElement?.tagName) || $$('.check [name=stock]').some(i => i.value) || page() === 'settings' || page() === 'order';
+    const typing = () => /INPUT|SELECT/.test(document.activeElement?.tagName) || $$('.check [name=stock]').some(i => i.value) || page() === 'config' || page() === 'order';
     if (typing()) return;
     await load(); if (!typing()) render();
   } catch { }

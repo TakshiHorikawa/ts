@@ -1,4 +1,4 @@
-:root{--navy:#17324d;--blue:#104e9c;--cyan:#1a8fc1;--pale:#e8f0f8;--line:#d3dce5;--red:#b02a2a;--redbg:#f8e6e5;--amber:#7a5200;--amberbg:#fdf0cf;--green:#1f6b45;--greenbg:#e2f2e9;--sub:#566779}
+:root{color-scheme:light;--navy:#17324d;--blue:#104e9c;--cyan:#1a8fc1;--pale:#e8f0f8;--line:#d3dce5;--red:#b02a2a;--redbg:#f8e6e5;--amber:#7a5200;--amberbg:#fdf0cf;--green:#1f6b45;--greenbg:#e2f2e9;--sub:#566779}
 *{box-sizing:border-box}
 body{margin:0;font:16px/1.6 "Hiragino Sans","Yu Gothic UI","Yu Gothic",Meiryo,"Noto Sans JP",sans-serif;color:#22303d;background:#f6f8fa}
 header{background:var(--navy);color:#fff;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 20px}
@@ -41,3 +41,5 @@ dialog{border:0;border-radius:10px;padding:22px;width:min(720px,94vw);max-height
 @media(max-width:760px){main{padding:16px 12px 90px}.kpis{grid-template-columns:1fr 1fr}.kpis a:nth-child(3){border-left:0}.kpis a:nth-child(n+3){border-top:1px solid var(--line)}.kpis a{padding:10px 14px}.kpis strong{font-size:23px}.cols{grid-template-columns:1fr}.form{grid-template-columns:1fr 1fr}h1{font-size:15px}header{padding:8px 12px}
 .stack thead{display:none}.stack tr{display:flex;flex-wrap:wrap;gap:4px 14px;padding:10px 12px;border-top:1px solid var(--line)}.stack td{border:0;padding:0;background:none!important}.stack td.name{flex:1 0 100%}.stack td[data-l]:before{content:attr(data-l) " ";font-size:12px;color:var(--sub)}.stack tr.bad{background:var(--redbg)}.stack tr.done{background:#f1f7f3}}
 @media print{body{background:#fff}header,nav,main,#toast,dialog{display:none!important}.print{display:block;padding:0}.print h2{margin-bottom:10px}.print th{background:none;color:#000;border-bottom:2px solid #000}.print td{border-top:1px solid #999}.print tr{break-inside:avoid}}
+.sheet{overflow-x:auto}.sheet th{background:none;color:inherit;border-bottom:2px solid var(--navy)}
+.demo{background:var(--amberbg);color:var(--amber);padding:8px 20px;font-size:14px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;justify-content:space-between}.demo button{min-height:44px;border-color:var(--amber);color:var(--amber);background:none}
